@@ -13,135 +13,583 @@ from src.automl.trainer import train_models
 from src.monitoring.drift import detect_drift
 from src.monitoring.monitoring import retrain_and_compare
 
+
+# --------------------------------------------------
+# CONFIGURATION
+# --------------------------------------------------
+
 API_URL = os.getenv("API_URL", "http://localhost:8000")
 
-st.set_page_config(page_title="AutoML Deployment Engine", page_icon="🤖", layout="wide")
+st.set_page_config(
+    page_title="AutoML Deployment Engine",
+    page_icon="🤖",
+    layout="wide"
+)
+
 st.title("🤖 AutoML Deployment Engine")
-st.caption("Automated model selection • Experiment tracking • Prediction • Monitoring")
 
-if "reference" not in st.session_state:
-    st.session_state.reference = None
-if "target" not in st.session_state:
-    st.session_state.target = None
-if "trained" not in st.session_state:
-    st.session_state.trained = False
+st.caption(
+    "Automated model selection | Experiment tracking | "
+    "Prediction | Monitoring"
+)
 
-page = st.sidebar.radio("Navigation", [
-    "Overview", "Dataset & Training", "Prediction", "Monitoring", "Experiment Tracking"
-])
+
+# --------------------------------------------------
+# SESSION STATE
+# --------------------------------------------------
+
+defaults = {
+    "uploaded_df": None,
+    "reference": None,
+    "target": None,
+    "trained": False,
+    "training_result": None,
+    "monitoring_data": None,
+    "drift_report": None,
+    "prediction_result": None
+}
+
+for key, value in defaults.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+# --------------------------------------------------
+# SIDEBAR NAVIGATION
+# --------------------------------------------------
+
+page = st.sidebar.radio(
+    "Navigation",
+    [
+        "Overview",
+        "Dataset & Training",
+        "Prediction",
+        "Monitoring",
+        "Experiment Tracking"
+    ]
+)
+
+
+# ==================================================
+# PAGE 1: OVERVIEW
+# ==================================================
 
 if page == "Overview":
-    st.subheader("Project overview")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Algorithms", "3")
+
+    st.header("Project Overview")
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Algorithms", "3")
+
     try:
-        api_ok = requests.get(f"{API_URL}/health", timeout=2).ok
+        response = requests.get(
+            f"{API_URL}/health",
+            timeout=3
+        )
+        api_status = (
+            "Connected" if response.ok else "Unavailable"
+        )
     except requests.RequestException:
-        api_ok = False
-    c2.metric("Prediction API", "Connected" if api_ok else "Unavailable")
-    c3.metric("Model status", "Trained" if Path("artifacts/best_model.pkl").exists() else "Not trained")
-    st.info("Upload a CSV, select its target column, train models, then use the prediction and monitoring pages.")
-    st.markdown("**Workflow:** CSV → Validation → Preprocessing → AutoML → MLflow → FastAPI → Monitoring")
+        api_status = "Unavailable"
+
+    col2.metric("Prediction API", api_status)
+
+    model_exists = Path(
+        "artifacts/best_model.pkl"
+    ).exists()
+
+    col3.metric(
+        "Model Status",
+        "Trained" if model_exists else "Not trained"
+    )
+
+    st.divider()
+
+    st.subheader("Project Workflow")
+
+    st.markdown("""
+    1. Upload a CSV dataset.
+    2. Validate and preprocess the data.
+    3. Train multiple machine learning models.
+    4. Select the best-performing model.
+    5. Track experiments using MLflow.
+    6. Deploy the model using FastAPI and Docker.
+    7. Monitor incoming data for drift.
+    """)
+
+    st.info(
+        "Start from Dataset & Training to upload your dataset "
+        "and train the AutoML engine."
+    )
+
+
+# ==================================================
+# PAGE 2: DATASET AND TRAINING
+# ==================================================
 
 elif page == "Dataset & Training":
-    st.subheader("Upload and train")
-    uploaded = st.file_uploader("Upload a CSV dataset", type=["csv"])
-    if uploaded:
+
+    st.header("Dataset Upload and AutoML Training")
+
+    uploaded = st.file_uploader(
+        "Upload your CSV dataset",
+        type=["csv"],
+        key="training_upload"
+    )
+
+    if uploaded is not None:
+
         try:
             df = pd.read_csv(uploaded)
-            st.session_state["uploaded_df"] = df
-            info = validate_dataset(df)
-            st.success("Dataset passed basic validation.")
-            a, b, c = st.columns(3)
-            a.metric("Rows", info["rows"])
-            b.metric("Columns", info["columns"])
-            c.metric("Missing values", info["missing_values"])
-            st.dataframe(df.head(10), use_container_width=True)
-            with st.expander("Column details"):
-                st.json(info)
-        except Exception as exc:
-            st.error(str(exc))
 
-    df = st.session_state.get("uploaded_df")
+            st.session_state.uploaded_df = df
+
+            st.success("Dataset uploaded successfully!")
+
+        except Exception as exc:
+            st.error(f"Unable to read CSV: {exc}")
+
+    df = st.session_state.uploaded_df
+
     if df is not None:
-        target = st.selectbox("Select target column", df.columns)
-        if st.button("Start AutoML training", type="primary"):
+
+        st.subheader("Dataset Preview")
+
+        st.dataframe(
+            df.head(10),
+            use_container_width=True
+        )
+
+        try:
+
+            info = validate_dataset(df)
+
+            col1, col2, col3 = st.columns(3)
+
+            col1.metric("Rows", info["rows"])
+            col2.metric("Columns", info["columns"])
+            col3.metric(
+                "Missing Values",
+                info["missing_values"]
+            )
+
+            with st.expander("Dataset Information"):
+                st.json(info)
+
+        except Exception as exc:
+            st.error(f"Dataset validation failed: {exc}")
+
+        target = st.selectbox(
+            "Select target column",
+            df.columns,
+            key="target_selector"
+        )
+
+        if st.button(
+            "Start AutoML Training",
+            type="primary"
+        ):
+
             try:
-                with st.spinner("Validating, preprocessing and training three algorithms..."):
-                    data = preprocess_data(df, target)
+
+                with st.spinner(
+                    "Training machine learning models..."
+                ):
+
+                    data = preprocess_data(
+                        df,
+                        target
+                    )
+
                     result = train_models(data)
-                st.session_state["training_result"] = result
-                st.session_state["reference"] = df.drop(columns=[target]).copy()
-                st.session_state["target"] = target
-                st.session_state["trained"] = True
-                st.success(f"Training complete. Best model: {result['best_model']}")
-                st.write(f"Detected task: **{result['task']}**")
-                results_df = pd.DataFrame(result["results"])
-                st.dataframe(results_df, use_container_width=True)
-                metric = "accuracy" if result["task"] == "classification" else "r2"
-                st.plotly_chart(px.bar(results_df, x="model", y=metric, title=f"Model comparison ({metric})"),
-                                use_container_width=True)
+
+                st.session_state.training_result = result
+
+                st.session_state.reference = (
+                    df.drop(columns=[target]).copy()
+                )
+
+                st.session_state.target = target
+
+                st.session_state.trained = True
+
+                st.success(
+                    f"Training completed! Best model: "
+                    f"{result['best_model']}"
+                )
+
+                st.write(
+                    "Detected task:",
+                    result["task"]
+                )
+
+                results_df = pd.DataFrame(
+                    result["results"]
+                )
+
+                st.subheader("Model Comparison")
+
+                st.dataframe(
+                    results_df,
+                    use_container_width=True
+                )
+
+                metric = (
+                    "accuracy"
+                    if result["task"] == "classification"
+                    else "r2"
+                )
+
+                if metric in results_df.columns:
+
+                    fig = px.bar(
+                        results_df,
+                        x="model",
+                        y=metric,
+                        title=f"Model Comparison - {metric}"
+                    )
+
+                    st.plotly_chart(
+                        fig,
+                        use_container_width=True
+                    )
+
             except Exception as exc:
-                st.error(f"Training failed: {exc}")
+
+                st.error(
+                    f"Training failed: {exc}"
+                )
+
+    else:
+
+        st.info("Please upload a CSV dataset first.")
+
+
+# ==================================================
+# PAGE 3: PREDICTION
+# ==================================================
 
 elif page == "Prediction":
-    st.subheader("Prediction API")
+
+    st.header("Prediction API")
+
     try:
-        response = requests.get(f"{API_URL}/health", timeout=3)
-        st.success(f"API status: {response.json()['status']}")
+
+        response = requests.get(
+            f"{API_URL}/health",
+            timeout=3
+        )
+
+        if response.ok:
+            st.success("Prediction API is running!")
+        else:
+            st.warning("API returned an error.")
+
     except requests.RequestException:
-        st.warning("API is unavailable. Start FastAPI or check API_URL.")
-    metadata_path = Path("artifacts/model_metadata.json")
+
+        st.error(
+            "API is unavailable. Check whether the API container is running."
+        )
+
+    metadata_path = Path(
+        "artifacts/model_metadata.json"
+    )
+
     if metadata_path.exists():
-        metadata = json.loads(metadata_path.read_text())
-        st.write("Active model:", metadata["model_name"])
-        st.write("Expected features:", metadata.get("feature_columns", []))
-        raw = st.text_area("Enter feature values as JSON", value="{}")
-        if st.button("Predict"):
-            try:
-                payload = {"features": json.loads(raw)}
-                result = requests.post(f"{API_URL}/predict", json=payload, timeout=10)
-                result.raise_for_status()
-                st.success("Prediction returned")
-                st.json(result.json())
-            except Exception as exc:
-                st.error(f"Prediction failed: {exc}")
+
+        try:
+
+            metadata = json.loads(
+                metadata_path.read_text()
+            )
+
+            st.subheader("Active Model")
+
+            st.write(
+                metadata.get("model_name", "Unknown")
+            )
+
+            features = metadata.get(
+                "feature_columns", []
+            )
+
+            st.write("Expected features:")
+
+            st.json(features)
+
+            st.info(
+                "Enter feature values using the exact feature names shown above."
+            )
+
+            raw = st.text_area(
+                "Enter feature values as JSON",
+                value="{}"
+            )
+
+            if st.button("Predict"):
+
+                try:
+
+                    payload = {
+                        "features": json.loads(raw)
+                    }
+
+                    response = requests.post(
+                        f"{API_URL}/predict",
+                        json=payload,
+                        timeout=10
+                    )
+
+                    response.raise_for_status()
+
+                    result = response.json()
+
+                    st.session_state.prediction_result = result
+
+                    st.success("Prediction completed!")
+
+                    st.json(result)
+
+                except Exception as exc:
+
+                    st.error(
+                        f"Prediction failed: {exc}"
+                    )
+
+            if st.session_state.prediction_result:
+
+                st.subheader("Previous Prediction")
+
+                st.json(
+                    st.session_state.prediction_result
+                )
+
+        except Exception as exc:
+
+            st.error(
+                f"Unable to read model metadata: {exc}"
+            )
+
     else:
-        st.info("Train a model first. Then enter a JSON object using the exact feature names.")
+
+        st.info(
+            "Train a model first before using the Prediction API."
+        )
+
+
+# ==================================================
+# PAGE 4: MONITORING
+# ==================================================
 
 elif page == "Monitoring":
-    st.subheader("Data drift monitoring")
+
+    st.header("Data Drift Monitoring")
+
+    st.write(
+        "Compare incoming data against the reference dataset "
+        "used during model training."
+    )
+
     if st.session_state.reference is None:
-        st.info("Train a model first so the app has reference feature data.")
+
+        st.warning(
+            "Please train a model first. "
+            "The reference dataset is created during training."
+        )
+
     else:
-        current_file = st.file_uploader("Upload incoming feature data CSV", type=["csv"], key="monitor_csv")
-        if current_file:
-            current = pd.read_csv(current_file)
+
+        current_file = st.file_uploader(
+            "Upload incoming feature data CSV",
+            type=["csv"],
+            key="monitoring_upload"
+        )
+
+        if current_file is not None:
+
+            try:
+
+                current = pd.read_csv(current_file)
+
+                st.session_state.monitoring_data = current
+
+                st.success(
+                    "Incoming dataset uploaded successfully!"
+                )
+
+            except Exception as exc:
+
+                st.error(
+                    f"Unable to read uploaded CSV: {exc}"
+                )
+
+        current = st.session_state.monitoring_data
+
+        if current is not None:
+
+            st.subheader("Uploaded Incoming Data")
+
+            st.dataframe(
+                current.head(10),
+                use_container_width=True
+            )
+
             reference = st.session_state.reference
-            common = [col for col in reference.columns if col in current.columns]
+
+            common = [
+                col for col in reference.columns
+                if col in current.columns
+            ]
+
             if not common:
-                st.error("No matching feature columns found.")
+
+                st.error(
+                    "No matching feature columns found."
+                )
+
             else:
-                report = detect_drift(reference[common], current[common])
-                st.json(report)
-                if report["drift_detected"]:
-                    st.warning("Potential drift detected. This is a statistical demonstration, not continuous production monitoring.")
-                    if st.button("Trigger controlled retraining"):
-                        try:
-                            result = retrain_and_compare(
-                                pd.concat([current[common], st.session_state.get("uploaded_df")[[st.session_state.target]]],
-                                          axis=1).dropna(),
-                                st.session_state.target
-                            )
-                            st.json(result)
-                        except Exception as exc:
-                            st.error(f"Retraining failed: {exc}")
-                else:
-                    st.success("No drift detected using the configured mean-change threshold.")
+
+                st.write(
+                    "Features being compared:",
+                    common
+                )
+
+                if st.button(
+                    "Check Data Drift",
+                    type="primary"
+                ):
+
+                    try:
+
+                        report = detect_drift(
+                            reference[common],
+                            current[common]
+                        )
+
+                        st.session_state.drift_report = report
+
+                    except Exception as exc:
+
+                        st.error(
+                            f"Drift detection failed: {exc}"
+                        )
+
+                report = st.session_state.drift_report
+
+                if report is not None:
+
+                    st.divider()
+
+                    st.subheader(
+                        "Drift Detection Results"
+                    )
+
+                    st.json(report)
+
+                    if report.get("drift_detected"):
+
+                        st.warning(
+                            "Potential data drift detected!"
+                        )
+
+                        st.write(
+                            "The incoming data distribution "
+                            "differs from the reference data."
+                        )
+
+                    else:
+
+                        st.success(
+                            "No significant data drift detected."
+                        )
+
+                    st.caption(
+                        "This is a statistical demonstration, "
+                        "not continuous production monitoring."
+                    )
+
+                    st.download_button(
+                        "Download Drift Report",
+                        data=json.dumps(
+                            report,
+                            indent=4,
+                            default=str
+                        ),
+                        file_name="drift_report.json",
+                        mime="application/json"
+                    )
+
+        else:
+
+            st.info(
+                "Upload an incoming CSV dataset to begin monitoring."
+            )
+
+
+# ==================================================
+# PAGE 5: EXPERIMENT TRACKING
+# ==================================================
 
 elif page == "Experiment Tracking":
-    st.subheader("MLflow experiments")
-    st.write("Experiment name: AutoML Deployment Engine")
-    st.write("Tracking directory: `mlruns/`")
-    st.code("mlflow ui --backend-store-uri ./mlruns --host 0.0.0.0 --port 5001")
-    st.markdown("Open the MLflow UI at `http://localhost:5001` after starting it.")
+
+    st.header("MLflow Experiment Tracking")
+
+    st.write(
+        "MLflow records machine learning experiments, "
+        "parameters, evaluation metrics and model runs."
+    )
+
+    st.subheader("Experiment Details")
+
+    st.write(
+        "Experiment Name: AutoML Deployment Engine"
+    )
+
+    st.write(
+        "Tracking Database: mlflow.db"
+    )
+
+    st.write(
+        "Tracking Directory: mlruns/"
+    )
+
+    st.info(
+        "Open the MLflow dashboard to inspect recorded experiments."
+    )
+
+    st.code(
+        "mlflow server --backend-store-uri sqlite:///mlflow.db "
+        "--default-artifact-root ./mlruns "
+        "--host 0.0.0.0 --port 5001",
+        language="bash"
+    )
+
+    st.markdown(
+        "**MLflow Dashboard:** http://localhost:5001"
+    )
+
+    if st.session_state.training_result is not None:
+
+        st.subheader("Latest Training Results")
+
+        st.json(
+            st.session_state.training_result
+        )
+
+    else:
+
+        st.info(
+            "Train a model first to see training results here."
+        )
+
+
+# ==================================================
+# FOOTER
+# ==================================================
+
+st.divider()
+
+st.caption(
+    "AutoML Deployment Engine | MLOps Project"
+)
