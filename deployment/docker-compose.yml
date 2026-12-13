@@ -1,0 +1,29 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+    command: uvicorn src.api.api:app --host 0.0.0.0 --port 8000
+    volumes:
+      - ../artifacts:/app/artifacts
+      - ../mlruns:/app/mlruns
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+    command: streamlit run src/frontend/app.py --server.address 0.0.0.0 --server.port 8501
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    volumes:
+      - ../artifacts:/app/artifacts
+      - ../mlruns:/app/mlruns
+      - ../datasets:/app/datasets
+    depends_on:
+      - api
+    restart: unless-stopped

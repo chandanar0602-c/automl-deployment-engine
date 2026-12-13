@@ -1,0 +1,16 @@
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+.env
+*.pem
+.aws/
+artifacts/*.pkl
+artifacts/*.joblib
+artifacts/*metadata*.json
+mlruns/
+datasets/*.csv
+!datasets/.gitkeep
+!artifacts/.gitkeep
